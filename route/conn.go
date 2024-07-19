@@ -127,11 +127,12 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 			dialerString = " using outbound/" + outbound.Type() + "[" + outbound.Tag() + "]"
 		}
 		err = E.Cause(err, "open connection to ", remoteString, dialerString)
-		m.deleteURLTestHistory(metadata.OutboundChain, err)
+		m.reportURLTestDialFailure(ctx, metadata.OutboundChain, err)
 		N.CloseOnHandshakeFailure(conn, onClose, err)
 		m.logger.ErrorContext(ctx, err)
 		return
 	}
+	m.reportURLTestDialSuccess(metadata.OutboundChain)
 	err = N.ReportConnHandshakeSuccess(conn, remoteConn)
 	if err != nil {
 		err = E.Cause(err, "report handshake success")
@@ -199,7 +200,7 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 				dialerString = " using outbound/" + outbound.Type() + "[" + outbound.Tag() + "]"
 			}
 			err = E.Cause(err, "open packet connection to ", remoteString, dialerString)
-			m.deleteURLTestHistory(metadata.OutboundChain, err)
+			m.reportURLTestDialFailure(ctx, metadata.OutboundChain, err)
 			N.CloseOnHandshakeFailure(conn, onClose, err)
 			m.logger.ErrorContext(ctx, err)
 			return
@@ -225,7 +226,7 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 				dialerString = " using outbound/" + outbound.Type() + "[" + outbound.Tag() + "]"
 			}
 			err = E.Cause(err, "listen packet connection", dialerString)
-			m.deleteURLTestHistory(metadata.OutboundChain, err)
+			m.reportURLTestDialFailure(ctx, metadata.OutboundChain, err)
 			N.CloseOnHandshakeFailure(conn, onClose, err)
 			m.logger.ErrorContext(ctx, err)
 			return
@@ -234,6 +235,7 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 			destinationAddress = netip.Addr{}
 		}
 	}
+	m.reportURLTestDialSuccess(metadata.OutboundChain)
 	err = N.ReportPacketConnHandshakeSuccess(conn, remotePacketConn)
 	if err != nil {
 		err = E.Cause(err, "report handshake success")
@@ -287,7 +289,7 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 	go m.packetConnectionCopy(ctx, destination, conn, true, &done, onClose)
 }
 
-func (m *ConnectionManager) deleteURLTestHistory(chain []adapter.Outbound, err error) {
+func (m *ConnectionManager) reportURLTestDialFailure(ctx context.Context, chain []adapter.Outbound, err error) {
 	if E.IsClosedOrCanceled(err) {
 		return
 	}
@@ -301,6 +303,22 @@ func (m *ConnectionManager) deleteURLTestHistory(chain []adapter.Outbound, err e
 	m.urlTestHistory.DeleteURLTestHistory(chain[len(chain)-1].Tag())
 	for _, group := range slices.Backward(urlTestGroups) {
 		group.PerformUpdateCheck()
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	for _, outbound := range chain {
+		if observer, isObserver := outbound.(adapter.URLTestDialObserver); isObserver {
+			observer.OnDialFailure()
+		}
+	}
+}
+
+func (m *ConnectionManager) reportURLTestDialSuccess(chain []adapter.Outbound) {
+	for _, outbound := range chain {
+		if observer, isObserver := outbound.(adapter.URLTestDialObserver); isObserver {
+			observer.OnDialSuccess()
+		}
 	}
 }
 
