@@ -2,6 +2,7 @@ package group
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net"
@@ -35,6 +36,7 @@ var (
 	_ adapter.OutboundGroup           = (*URLTest)(nil)
 	_ adapter.InterfaceUpdateListener = (*URLTest)(nil)
 	_ adapter.Referrer                = (*URLTest)(nil)
+	_ adapter.URLTestDialObserver     = (*URLTest)(nil)
 )
 
 type URLTest struct {
@@ -50,6 +52,8 @@ type URLTest struct {
 	group                        *URLTestGroup
 	checkAccess                  sync.Mutex
 	interruptExternalConnections bool
+
+	maxSuccessiveFailures uint16
 }
 
 func NewURLTest(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.URLTestOutboundOptions) (adapter.Outbound, error) {
@@ -64,6 +68,7 @@ func NewURLTest(ctx context.Context, router adapter.Router, logger log.ContextLo
 		tolerance:                    options.Tolerance,
 		idleTimeout:                  time.Duration(options.IdleTimeout),
 		interruptExternalConnections: options.InterruptExistConnections,
+		maxSuccessiveFailures:        options.MaxSuccessiveFailures,
 	}
 	if len(outbound.tags) == 0 {
 		return nil, E.New("missing tags")
@@ -90,7 +95,18 @@ func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			}
 			outbounds = append(outbounds, detour)
 		}
-		group, err := NewURLTestGroup(s.ctx, s.outbound, s.logger, outbounds, s.link, s.interval, s.tolerance, s.idleTimeout, s.interruptExternalConnections)
+		group, err := NewURLTestGroup(
+			s.ctx,
+			s.outbound,
+			s.logger,
+			outbounds,
+			s.link,
+			s.interval,
+			s.tolerance,
+			s.idleTimeout,
+			s.interruptExternalConnections,
+			s.maxSuccessiveFailures,
+		)
 		if err != nil {
 			return err
 		}
@@ -225,6 +241,14 @@ func (s *URLTest) storePinned(tag string) {
 	}
 }
 
+func (s *URLTest) OnDialSuccess() {
+	s.group.onDialSuccess()
+}
+
+func (s *URLTest) OnDialFailure(ctx context.Context) {
+	s.group.onDialFailure(ctx)
+}
+
 func (s *URLTest) InterfaceUpdated(ctx context.Context) {
 	group := s.group
 	if group == nil {
@@ -262,6 +286,7 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 	}
 	conn, err := outbound.DialContext(ctx, network, destination)
 	if err == nil {
+		s.group.onDialSuccess()
 		return s.group.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
 	}
 	s.logger.ErrorContext(ctx, err)
@@ -269,6 +294,7 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 		s.group.history.DeleteURLTestHistory(RealTag(outbound, N.NetworkName(network)))
 		s.PerformUpdateCheck()
 	}
+	s.group.onDialFailure(ctx)
 	return nil, err
 }
 
@@ -283,6 +309,7 @@ func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (ne
 	}
 	conn, err := outbound.ListenPacket(ctx, destination)
 	if err == nil {
+		s.group.onDialSuccess()
 		return s.group.interruptGroup.NewPacketConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
 	}
 	s.logger.ErrorContext(ctx, err)
@@ -290,6 +317,7 @@ func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (ne
 		s.group.history.DeleteURLTestHistory(RealTag(outbound, N.NetworkUDP))
 		s.PerformUpdateCheck()
 	}
+	s.group.onDialFailure(ctx)
 	return nil, err
 }
 
@@ -318,9 +346,23 @@ type URLTestGroup struct {
 	started                      atomic.Bool
 	closed                       atomic.Bool
 	lastActive                   common.TypedValue[time.Time]
+
+	failCount             atomic.Int32
+	maxSuccessiveFailures uint16
 }
 
-func NewURLTestGroup(ctx context.Context, outboundManager adapter.OutboundManager, logger log.Logger, outbounds []adapter.Outbound, link string, interval time.Duration, tolerance uint16, idleTimeout time.Duration, interruptExternalConnections bool) (*URLTestGroup, error) {
+func NewURLTestGroup(
+	ctx context.Context,
+	outboundManager adapter.OutboundManager,
+	logger log.Logger,
+	outbounds []adapter.Outbound,
+	link string,
+	interval time.Duration,
+	tolerance uint16,
+	idleTimeout time.Duration,
+	interruptExternalConnections bool,
+	maxSuccessiveFailures uint16,
+) (*URLTestGroup, error) {
 	if interval == 0 {
 		interval = C.DefaultURLTestInterval
 	}
@@ -351,6 +393,7 @@ func NewURLTestGroup(ctx context.Context, outboundManager adapter.OutboundManage
 		pause:                        service.FromContext[pause.Manager](ctx),
 		interruptGroup:               interrupt.NewGroup(),
 		interruptExternalConnections: interruptExternalConnections,
+		maxSuccessiveFailures:        maxSuccessiveFailures,
 	}, nil
 }
 
@@ -637,4 +680,27 @@ func (g *URLTestGroup) performUpdateCheck() bool {
 		g.interruptGroup.Interrupt(g.interruptExternalConnections)
 	}
 	return selected
+}
+
+func (g *URLTestGroup) onDialSuccess() {
+	if g.maxSuccessiveFailures > 0 {
+		g.failCount.Store(0)
+	}
+}
+
+// onDialFailure counts any failed dial, timeouts included, unless the caller gave up on it.
+// A timeout may be the destination's fault, so the enforced test decides whether the outbound is unavailable.
+func (g *URLTestGroup) onDialFailure(ctx context.Context) {
+	if g.maxSuccessiveFailures == 0 || g.checking.Load() || errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	if g.pause.IsDevicePaused() || g.pause.IsNetworkPaused() {
+		return
+	}
+	if g.failCount.Add(1) <= int32(g.maxSuccessiveFailures) {
+		return
+	}
+	g.failCount.Store(0)
+	g.logger.Warn("enforced urltest because of multiple failures")
+	go g.CheckOutbounds(g.ctx, true)
 }
