@@ -47,3 +47,9 @@ The idle timeout. `30m` will be used if empty.
 Interrupt existing connections when the selected outbound has changed.
 
 Only inbound connections are affected by this setting, internal connections will always be interrupted.
+
+### Pinning
+
+An outbound can be pinned at runtime by selecting it, through the Clash API (`PUT /proxies/{tag}`) or in the graphical clients. A pinned outbound is used in place of the fastest one for as long as it passes URL tests, and the group falls back to the fastest outbound while it doesn't. An outbound that is unavailable when selected is refused.
+
+The pin is kept in the cache file, and is removed by a manual URL test of the group or by `DELETE /proxies/{tag}`. Pinned groups are shown with a 📌 next to their type in the graphical clients, or 📌⏳ while the group has fallen back from an unavailable pinned outbound.
