@@ -12,7 +12,7 @@ MAIN_PARAMS = $(PARAMS) -tags "$(TAGS)"
 MAIN = ./cmd/sing-box
 PREFIX ?= $(shell go env GOPATH)
 
-.PHONY: test release docs build schema internaltag diff upgrade push modver server
+.PHONY: test release docs build schema internaltag diff upgrade sign push modver server
 
 build:
 	export GOTOOLCHAIN=local && \
@@ -291,10 +291,17 @@ diff:
 upgrade:
 	git fetch upstream
 	git update-ref refs/heads/stable upstream/stable
-	git rebase origin/stable dance-crate --onto upstream/stable
+	git rebase --fork-point upstream/stable dance-crate
 	git submodule update --init
 
-push:
+# Commits are made unsigned. Sign the fork stack before pushing, but only if some of it
+# is unsigned, so that hashes don't change on every push.
+sign:
+	@if [ "$$(git rev-list --count stable..dance-crate)" != "$$(git log --format=raw stable..dance-crate | grep -c '^gpgsig ')" ]; then \
+		git rebase --force-rebase --gpg-sign stable dance-crate; \
+	fi
+
+push: sign
 	git push -f origin testing
 	git push -f origin stable
 	git push -f origin dance-crate
