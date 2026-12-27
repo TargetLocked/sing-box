@@ -290,6 +290,15 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 }
 
 func (m *ConnectionManager) reportURLTestDialFailure(ctx context.Context, chain []adapter.Outbound, err error) {
+	m.deleteFailedURLTestHistory(chain, err)
+	for _, outbound := range chain {
+		if observer, isObserver := outbound.(adapter.URLTestDialObserver); isObserver {
+			observer.OnDialFailure(ctx)
+		}
+	}
+}
+
+func (m *ConnectionManager) deleteFailedURLTestHistory(chain []adapter.Outbound, err error) {
 	if E.IsClosedOrCanceled(err) {
 		return
 	}
@@ -303,14 +312,6 @@ func (m *ConnectionManager) reportURLTestDialFailure(ctx context.Context, chain 
 	m.urlTestHistory.DeleteURLTestHistory(chain[len(chain)-1].Tag())
 	for _, group := range slices.Backward(urlTestGroups) {
 		group.PerformUpdateCheck()
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	for _, outbound := range chain {
-		if observer, isObserver := outbound.(adapter.URLTestDialObserver); isObserver {
-			observer.OnDialFailure()
-		}
 	}
 }
 

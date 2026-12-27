@@ -2,6 +2,7 @@ package group
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net"
@@ -244,8 +245,8 @@ func (s *URLTest) OnDialSuccess() {
 	s.group.onDialSuccess()
 }
 
-func (s *URLTest) OnDialFailure() {
-	s.group.onDialFailure()
+func (s *URLTest) OnDialFailure(ctx context.Context) {
+	s.group.onDialFailure(ctx)
 }
 
 func (s *URLTest) InterfaceUpdated(ctx context.Context) {
@@ -292,10 +293,8 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 	if !E.IsClosedOrCanceled(err) {
 		s.group.history.DeleteURLTestHistory(RealTag(outbound, N.NetworkName(network)))
 		s.PerformUpdateCheck()
-		if ctx.Err() == nil {
-			s.group.onDialFailure()
-		}
 	}
+	s.group.onDialFailure(ctx)
 	return nil, err
 }
 
@@ -317,10 +316,8 @@ func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (ne
 	if !E.IsClosedOrCanceled(err) {
 		s.group.history.DeleteURLTestHistory(RealTag(outbound, N.NetworkUDP))
 		s.PerformUpdateCheck()
-		if ctx.Err() == nil {
-			s.group.onDialFailure()
-		}
 	}
+	s.group.onDialFailure(ctx)
 	return nil, err
 }
 
@@ -686,8 +683,10 @@ func (g *URLTestGroup) onDialSuccess() {
 	}
 }
 
-func (g *URLTestGroup) onDialFailure() {
-	if g.maxSuccessiveFailures == 0 || g.checking.Load() {
+// onDialFailure counts any failed dial, timeouts included, unless the caller gave up on it.
+// A timeout may be the destination's fault, so the enforced test decides whether the outbound is unavailable.
+func (g *URLTestGroup) onDialFailure(ctx context.Context) {
+	if g.maxSuccessiveFailures == 0 || g.checking.Load() || errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
 	if g.pause.IsDevicePaused() || g.pause.IsNetworkPaused() {

@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -45,7 +47,12 @@ func (g *observerGroup) Selected(network string) adapter.Outbound { return nil }
 func (g *observerGroup) AttachConnection(closer io.Closer) func() { return func() {} }
 func (g *observerGroup) PerformUpdateCheck()                      {}
 func (g *observerGroup) OnDialSuccess()                           { g.successes++ }
-func (g *observerGroup) OnDialFailure()                           { g.failures++ }
+func (g *observerGroup) OnDialFailure(ctx context.Context) {
+	if ctx.Err() == nil {
+		g.failures++
+	}
+}
+
 func (g *observerGroup) URLTest(context.Context) (map[string]uint16, error) {
 	return nil, nil
 }
@@ -130,11 +137,13 @@ func TestConnectionManagerReportsURLTestDials(t *testing.T) {
 			canceled  bool
 			successes int
 			failures  int
+			dropped   bool
 		}{
 			{name: "success", successes: 1},
-			{name: "failure", err: E.New("unavailable"), failures: 1},
-			{name: "canceled error", err: context.Canceled},
-			{name: "canceled context", err: E.New("unavailable"), canceled: true},
+			{name: "failure", err: E.New("unavailable"), failures: 1, dropped: true},
+			{name: "timeout", err: os.ErrDeadlineExceeded, failures: 1},
+			{name: "reset", err: syscall.ECONNRESET, failures: 1},
+			{name: "canceled", err: context.Canceled, canceled: true},
 		} {
 			t.Run(path.name+"/"+result.name, func(t *testing.T) {
 				t.Parallel()
@@ -164,9 +173,8 @@ func TestConnectionManagerReportsURLTestDials(t *testing.T) {
 					require.Equal(t, result.successes, group.successes, "successes of %s", group.Tag())
 					require.Equal(t, result.failures, group.failures, "failures of %s", group.Tag())
 				}
-				if result.failures > 0 {
-					require.Nil(t, manager.urlTestHistory.LoadURLTestHistory("detour"), "failed outbound must lose its test result")
-				}
+				require.Equal(t, result.dropped, manager.urlTestHistory.LoadURLTestHistory("detour") == nil,
+					"only failures that can't be a timeout may drop the test result")
 			})
 		}
 	}

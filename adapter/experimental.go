@@ -164,5 +164,5 @@ type URLTestGroup interface {
 // URLTestDialObserver is notified of dial results of connections routed through the group.
 type URLTestDialObserver interface {
 	OnDialSuccess()
-	OnDialFailure()
+	OnDialFailure(ctx context.Context)
 }
