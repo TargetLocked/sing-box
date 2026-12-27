@@ -16,4 +16,5 @@ type URLTestOutboundOptions struct {
 	IdleTimeout               badoption.Duration `json:"idle_timeout,omitempty"`
 	InterruptExistConnections bool               `json:"interrupt_exist_connections,omitempty"`
 	MaxSuccessiveFailures     uint16             `json:"max_successive_failures,omitempty"`
+	JitterFactor              float64            `json:"jitter_factor,omitempty"`
 }

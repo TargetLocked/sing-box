@@ -15,7 +15,8 @@
   "tolerance": 0,
   "idle_timeout": "",
   "interrupt_exist_connections": false,
-  "max_successive_failures": 0
+  "max_successive_failures": 0,
+  "jitter_factor": 0
 }
 ```
 
@@ -52,6 +53,26 @@ Only inbound connections are affected by this setting, internal connections will
 #### max_successive_failures
 
 Max successive dial failures before an extra test is enforced. Set to `0` to disable.
+
+#### jitter_factor
+
+How much unstable outbounds are penalized when the fastest one is selected. Set to `0` to compare only the last delays, or start with `1` to count jitter.
+
+When enabled, outbounds are compared by a score based on up to 10 recent tests, and `tolerance` applies to the scores:
+
+```
+median delay + jitter_factor * mean deviation from the median
+```
+
+A failed test counts as a deviation of 1000 ms, unless every outbound tested with it failed too. Results from before a network change are ignored.
+
+A higher value avoids unstable outbounds more, but a lasting slowdown takes several tests to be noticed. Use a shorter `interval` to react faster. Unavailable outbounds are still replaced immediately.
+
+The delays shown in clients are still the last ones, so the selected outbound may not be the one with the lowest delay.
+
+!!! warning ""
+
+    Test results are shared between groups. If groups that contain the same outbound use different `url` values, the difference between the URLs is counted as jitter. Use the same `url` in these groups.
 
 ### Pinning
 
