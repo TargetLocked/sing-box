@@ -13,9 +13,8 @@ import (
 const (
 	// failureDeviation is how far from the typical delay, in milliseconds, a failed test counts as.
 	failureDeviation = 1000
-	// Results are stamped when a test ends, so a result is still fresh at the next tick
-	// and outbounds are usually tested at every second one.
-	sampleExpireIntervals = 2 * urltest.MaxSamples
+	// sampleExpireIntervals is the age at which samples expire, in test intervals.
+	sampleExpireIntervals = urltest.MaxSamples
 )
 
 // score returns the value in milliseconds by which available outbounds are compared, lower is better.

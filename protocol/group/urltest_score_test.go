@@ -43,7 +43,7 @@ func storeRound(history *urltest.HistoryStorage, testedAt time.Time, delays map[
 			stored[tag] = &adapter.URLTestHistory{Time: testedAt, Delay: uint16(delay)}
 		}
 	}
-	history.UpdateURLTestHistory(stored, deleted)
+	history.UpdateURLTestHistory(testedAt, stored, deleted)
 }
 
 func TestJitterScore(t *testing.T) {

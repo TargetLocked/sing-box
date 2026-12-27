@@ -70,14 +70,14 @@ func (s *HistoryStorage) StoreURLTestHistory(tag string, history *adapter.URLTes
 	s.access.Unlock()
 }
 
-func (s *HistoryStorage) UpdateURLTestHistory(stored map[string]*adapter.URLTestHistory, deleted []string) {
+func (s *HistoryStorage) UpdateURLTestHistory(testedAt time.Time, stored map[string]*adapter.URLTestHistory, deleted []string) {
 	s.access.Lock()
 	defer s.access.Unlock()
 	for _, tag := range deleted {
 		delete(s.delayHistory, tag)
 	}
 	maps.Copy(s.delayHistory, stored)
-	s.recordSamples(stored, deleted)
+	s.recordSamples(testedAt, stored, deleted)
 }
 
 func (s *HistoryStorage) notifyUpdated() {

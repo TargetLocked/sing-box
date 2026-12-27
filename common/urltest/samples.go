@@ -30,17 +30,16 @@ func (s *HistoryStorage) LoadURLTestSamples(tag string, since time.Time) []Sampl
 }
 
 // recordSamples must be called with access locked.
-func (s *HistoryStorage) recordSamples(stored map[string]*adapter.URLTestHistory, failed []string) {
+func (s *HistoryStorage) recordSamples(testedAt time.Time, stored map[string]*adapter.URLTestHistory, failed []string) {
 	if len(stored) == 0 {
 		// If nothing passed, the local network is probably down, which says nothing about the outbounds.
 		return
 	}
 	for tag, history := range stored {
-		s.recordSample(tag, Sample{Time: history.Time, Delay: history.Delay})
+		s.recordSample(tag, Sample{Time: testedAt, Delay: history.Delay})
 	}
-	now := time.Now()
 	for _, tag := range failed {
-		s.recordSample(tag, Sample{Time: now, Failed: true})
+		s.recordSample(tag, Sample{Time: testedAt, Failed: true})
 	}
 }
 

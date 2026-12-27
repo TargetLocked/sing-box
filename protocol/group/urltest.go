@@ -553,6 +553,7 @@ type urlTestResult struct {
 
 type urlTestBatch struct {
 	ctx      context.Context
+	testedAt time.Time
 	outbound adapter.OutboundManager
 	history  *urltest.HistoryStorage
 	logger   log.Logger
@@ -575,6 +576,7 @@ func urlTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManag
 	b, _ := batch.New(ctx, batch.WithConcurrencyNum[any](10))
 	testBatch := &urlTestBatch{
 		ctx:      ctx,
+		testedAt: time.Now(),
 		outbound: outboundManager,
 		history:  history,
 		logger:   logger,
@@ -585,7 +587,7 @@ func urlTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManag
 	}
 	testBatch.test(outbounds, link, interval, force)
 	b.Wait()
-	history.UpdateURLTestHistory(testBatch.stored, testBatch.deleted)
+	history.UpdateURLTestHistory(testBatch.testedAt, testBatch.stored, testBatch.deleted)
 	for _, outboundGroup := range testBatch.groups {
 		groupHistory := history.LoadURLTestHistory(RealTag(outboundGroup, N.NetworkTCP))
 		if groupHistory != nil {
@@ -593,6 +595,12 @@ func urlTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManag
 		}
 	}
 	return testBatch.result
+}
+
+// urlTestDue reports whether a result is old enough to test again. Ticks are not exact,
+// so a result slightly younger than interval is due too, or it would last until the next tick.
+func urlTestDue(lastTestedAt time.Time, now time.Time, interval time.Duration) bool {
+	return now.Sub(lastTestedAt) >= interval-interval/10
 }
 
 func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval time.Duration, force bool) {
@@ -621,7 +629,7 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 			})), link, interval, force)
 		default:
 			history := b.history.LoadURLTestHistory(tag)
-			if !force && history != nil && time.Since(history.Time) < interval {
+			if !force && history != nil && !urlTestDue(history.Time, b.testedAt, interval) {
 				continue
 			}
 			b.checked[tag] = true
@@ -651,7 +659,7 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 					b.logger.Debug("outbound ", tag, " available: ", testResult.delay, "ms")
 					b.access.Lock()
 					b.stored[tag] = &adapter.URLTestHistory{
-						Time:  time.Now(),
+						Time:  b.testedAt,
 						Delay: testResult.delay,
 					}
 					b.result[tag] = testResult.delay
