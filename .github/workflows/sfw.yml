@@ -52,19 +52,6 @@ jobs:
           key: windows-share-x64-${{ hashFiles('sing-box-for-desktop/native/windows-share/Cargo.lock') }}
           restore-keys: windows-share-x64-
 
-      # TODO: remove this step once sing-box-for-desktop (and its dashboard submodule) pin a pnpm
-      # release other than 11.13.0. That release's @pnpm/exe build ships without a binary, and
-      # pnpm/action-setup@v6 bootstraps by self-updating to the pinned version, which pnpm refuses
-      # (ERR_PNPM_BROKEN_PNPM_RELEASE). The step fails once the pin changes, so it gets removed
-      # instead of lingering as a no-op.
-      - name: patch pnpm pin
-        shell: bash
-        run: |
-          for file in sing-box-for-desktop/package.json sing-box-for-desktop/dashboard/package.json; do
-            grep -q '"packageManager": "pnpm@11.13.0"' "$file" || { echo "::error file=$file::pnpm pin is no longer 11.13.0, remove the patch pnpm pin step"; exit 1; }
-            sed -i 's/"packageManager": "pnpm@11.13.0"/"packageManager": "pnpm@11.13.1"/' "$file"
-          done
-
       - name: setup pnpm
         uses: pnpm/action-setup@v6
         with:
