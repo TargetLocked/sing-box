@@ -54,6 +54,7 @@ type URLTest struct {
 	interruptExternalConnections bool
 
 	maxSuccessiveFailures uint16
+	jitterFactor          float64
 }
 
 func NewURLTest(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.URLTestOutboundOptions) (adapter.Outbound, error) {
@@ -69,9 +70,13 @@ func NewURLTest(ctx context.Context, router adapter.Router, logger log.ContextLo
 		idleTimeout:                  time.Duration(options.IdleTimeout),
 		interruptExternalConnections: options.InterruptExistConnections,
 		maxSuccessiveFailures:        options.MaxSuccessiveFailures,
+		jitterFactor:                 options.JitterFactor,
 	}
 	if len(outbound.tags) == 0 {
 		return nil, E.New("missing tags")
+	}
+	if options.JitterFactor < 0 {
+		return nil, E.New("jitter_factor must not be negative")
 	}
 	tagSet := make(map[string]struct{}, len(outbound.tags))
 	for _, tag := range outbound.tags {
@@ -106,6 +111,7 @@ func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			s.idleTimeout,
 			s.interruptExternalConnections,
 			s.maxSuccessiveFailures,
+			s.jitterFactor,
 		)
 		if err != nil {
 			return err
@@ -254,6 +260,7 @@ func (s *URLTest) InterfaceUpdated(ctx context.Context) {
 	if group == nil {
 		return
 	}
+	group.networkUpdated.Store(time.Now())
 	if group.pause.IsDevicePaused() || group.pause.IsNetworkPaused() {
 		return
 	}
@@ -349,6 +356,8 @@ type URLTestGroup struct {
 
 	failCount             atomic.Int32
 	maxSuccessiveFailures uint16
+	jitterFactor          float64
+	networkUpdated        common.TypedValue[time.Time]
 }
 
 func NewURLTestGroup(
@@ -362,6 +371,7 @@ func NewURLTestGroup(
 	idleTimeout time.Duration,
 	interruptExternalConnections bool,
 	maxSuccessiveFailures uint16,
+	jitterFactor float64,
 ) (*URLTestGroup, error) {
 	if interval == 0 {
 		interval = C.DefaultURLTestInterval
@@ -394,6 +404,7 @@ func NewURLTestGroup(
 		interruptGroup:               interrupt.NewGroup(),
 		interruptExternalConnections: interruptExternalConnections,
 		maxSuccessiveFailures:        maxSuccessiveFailures,
+		jitterFactor:                 jitterFactor,
 	}, nil
 }
 
@@ -446,7 +457,7 @@ func (g *URLTestGroup) Select(network string) (adapter.Outbound, bool) {
 			return pinned, true
 		}
 	}
-	var minDelay uint16
+	var minScore float64
 	var minOutbound adapter.Outbound
 	var selectedOutbound adapter.Outbound
 	switch network {
@@ -456,21 +467,24 @@ func (g *URLTestGroup) Select(network string) (adapter.Outbound, bool) {
 		selectedOutbound = g.selectedOutboundUDP.Load()
 	}
 	if selectedOutbound != nil {
-		if history := g.history.LoadURLTestHistory(RealTag(selectedOutbound, network)); history != nil {
+		tag := RealTag(selectedOutbound, network)
+		if history := g.history.LoadURLTestHistory(tag); history != nil {
 			minOutbound = selectedOutbound
-			minDelay = history.Delay
+			minScore = g.score(tag, history)
 		}
 	}
 	for _, detour := range g.outbounds {
 		if !common.Contains(detour.Network(), network) {
 			continue
 		}
-		history := g.history.LoadURLTestHistory(RealTag(detour, network))
+		tag := RealTag(detour, network)
+		history := g.history.LoadURLTestHistory(tag)
 		if history == nil {
 			continue
 		}
-		if minOutbound == nil || minDelay > history.Delay+g.tolerance {
-			minDelay = history.Delay
+		score := g.score(tag, history)
+		if minOutbound == nil || minScore > score+float64(g.tolerance) {
+			minScore = score
 			minOutbound = detour
 		}
 	}
@@ -526,6 +540,7 @@ func (g *URLTestGroup) urlTest(ctx context.Context, force bool) (map[string]uint
 	}
 	defer g.checking.Store(false)
 	result := urlTestOutbounds(ctx, g.outbound, g.history, g.logger, g.outbounds, g.link, g.interval, force)
+	g.logScores()
 	g.performUpdateCheck()
 	g.history.NotifyUpdated()
 	g.access.Lock()
@@ -543,6 +558,7 @@ type urlTestResult struct {
 
 type urlTestBatch struct {
 	ctx      context.Context
+	testedAt time.Time
 	outbound adapter.OutboundManager
 	history  *urltest.HistoryStorage
 	logger   log.Logger
@@ -565,6 +581,7 @@ func urlTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManag
 	b, _ := batch.New(ctx, batch.WithConcurrencyNum[any](10))
 	testBatch := &urlTestBatch{
 		ctx:      ctx,
+		testedAt: time.Now(),
 		outbound: outboundManager,
 		history:  history,
 		logger:   logger,
@@ -575,7 +592,7 @@ func urlTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManag
 	}
 	testBatch.test(outbounds, link, interval, force)
 	b.Wait()
-	history.UpdateURLTestHistory(testBatch.stored, testBatch.deleted)
+	history.UpdateURLTestHistory(testBatch.testedAt, testBatch.stored, testBatch.deleted)
 	for _, outboundGroup := range testBatch.groups {
 		groupHistory := history.LoadURLTestHistory(RealTag(outboundGroup, N.NetworkTCP))
 		if groupHistory != nil {
