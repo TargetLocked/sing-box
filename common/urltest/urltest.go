@@ -25,6 +25,8 @@ type HistoryStorage struct {
 	access       sync.RWMutex
 	delayHistory map[string]*adapter.URLTestHistory
 	updateHooks  []*observable.Subscriber[struct{}]
+
+	samples map[string][]Sample
 }
 
 func NewHistoryStorage() *HistoryStorage {
@@ -75,6 +77,7 @@ func (s *HistoryStorage) UpdateURLTestHistory(stored map[string]*adapter.URLTest
 		delete(s.delayHistory, tag)
 	}
 	maps.Copy(s.delayHistory, stored)
+	s.recordSamples(stored, deleted)
 }
 
 func (s *HistoryStorage) notifyUpdated() {
