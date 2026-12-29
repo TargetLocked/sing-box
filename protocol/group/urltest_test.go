@@ -131,3 +131,12 @@ func TestURLTestPinRefused(t *testing.T) {
 	require.Error(t, urlTest.Pin(context.Background(), "unavailable"))
 	require.Nil(t, urlTest.Pinned())
 }
+
+func TestURLTestSelectZeroDelay(t *testing.T) {
+	t.Parallel()
+	group := newPinTestURLTest(newFakeOutbound("instant"), newFakeOutbound("slow")).group
+	storeDelay(group.history, "instant", 0)
+	storeDelay(group.history, "slow", 500)
+	selected, _ := group.Select(N.NetworkTCP)
+	require.Equal(t, "instant", selected.Tag())
+}
