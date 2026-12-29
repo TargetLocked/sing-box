@@ -155,6 +155,9 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		}
 		remoteConn = spoofConn
 	}
+	if counters := urlTestDownloadCounters(metadata.OutboundChain); len(counters) > 0 {
+		remoteConn = bufio.NewCounterConn(remoteConn, counters, nil)
+	}
 	var done atomic.Bool
 	if closed, _ := m.kickWriteHandshake(ctx, remoteConn, conn, false, true, &done, onClose); closed {
 		return
@@ -283,7 +286,10 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 	if udpTimeout > 0 {
 		ctx, conn = canceler.NewPacketConn(ctx, conn, udpTimeout)
 	}
-	destination := bufio.NewPacketConn(remotePacketConn)
+	var destination N.PacketConn = bufio.NewPacketConn(remotePacketConn)
+	if counters := urlTestDownloadCounters(metadata.OutboundChain); len(counters) > 0 {
+		destination = bufio.NewCounterPacketConn(destination, counters, nil)
+	}
 	var done atomic.Bool
 	go m.packetConnectionCopy(ctx, conn, destination, false, &done, onClose)
 	go m.packetConnectionCopy(ctx, destination, conn, true, &done, onClose)
@@ -321,6 +327,18 @@ func (m *ConnectionManager) reportURLTestDialSuccess(chain []adapter.Outbound) {
 			observer.OnDialSuccess()
 		}
 	}
+}
+
+func urlTestDownloadCounters(chain []adapter.Outbound) []N.CountFunc {
+	var counters []N.CountFunc
+	for _, outbound := range chain {
+		if observer, isObserver := outbound.(adapter.URLTestDownloadObserver); isObserver {
+			if counter := observer.DownloadCounter(chain[len(chain)-1]); counter != nil {
+				counters = append(counters, counter)
+			}
+		}
+	}
+	return counters
 }
 
 func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) {

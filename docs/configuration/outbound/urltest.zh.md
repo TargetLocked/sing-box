@@ -16,7 +16,19 @@
   "idle_timeout": "",
   "interrupt_exist_connections": false,
   "max_successive_failures": 0,
-  "jitter_factor": 0
+  "jitter_factor": 0,
+  "bandwidth": {
+    "target": "20 Mbps",
+    "url": "https://example.com/5MB.bin",
+    "reference_size": "1 MB",
+    "expire": "3h",
+    "suspect_after": "5s",
+    "probe_timeout": "3s",
+    "probe_max_size": "3 MB",
+    "skip_expensive": false,
+    "pause_after": 3,
+    "pause_duration": "1h"
+  }
 }
 ```
 
@@ -73,6 +85,68 @@
 !!! warning ""
 
     测试结果在组之间共享。如果包含同一出站的多个组使用不同的 `url`，链接之间的延迟差异会被计为抖动。请在这些组中使用相同的 `url`。
+
+#### bandwidth
+
+避开低于目标速度的出站。
+
+经过该组的下载会被实时计速。只要真实流量达到目标速度，出站即通过。如果选中出站的流量持续偏慢且近期没有通过，由于变慢的可能是对方服务器，将通过该出站下载一个小文件来判断。未通过的出站会在得分（延迟，或 `jitter_factor` 的计算结果）上加上惩罚。已通过或没有结果的出站不受惩罚。
+
+仅测量下载。以原始数据包转发的连接（例如到 WireGuard 端点）不会被测量。结果按组保存在内存中，并在网络变化时清除。有出站被固定时不会进行探测。
+
+探测会以 `info` 级别记录到日志，并附带最近 24 小时使用的流量。
+
+#### bandwidth.target
+
+足够快的速度，例如 `20 Mbps`。为空或 `0` 时禁用。
+
+目标越高，每次探测使用的流量越多。单位与 [Hysteria](/zh/configuration/outbound/hysteria/#up-down) 相同。
+
+#### bandwidth.url
+
+==设置 `target` 时必填==
+
+探测时下载的文件。文件必须大于 `probe_max_size`，且服务器必须快于目标速度。HTTP 错误不会被视为出站缓慢。
+
+#### bandwidth.reference_size
+
+惩罚的力度：与目标速度相比，下载该大小所需的额外时间。默认使用 `1 MB`。
+
+目标为 `20 Mbps` 时，10 Mbps 的出站约为 420 毫秒，5 Mbps 的出站约为 1260 毫秒。
+
+#### bandwidth.expire
+
+结果的保留时间。默认使用 `3h`。
+
+未通过的出站的惩罚会在这段时间内逐渐减小到 0。如果该出站再次被选中且流量持续偏慢，将再次进行探测。
+
+#### bandwidth.suspect_after
+
+每次探测前，流量需要低于目标速度持续多久。默认使用 `5s`。
+
+#### bandwidth.probe_timeout
+
+单次探测的最长下载时间。最小为 `1s`，默认使用 `3s`。
+
+#### bandwidth.probe_max_size
+
+单次探测的最大下载大小。默认使用以目标速度下载 1.2 秒的数据量，`20 Mbps` 时为 `3 MB`。
+
+达到目标速度后探测会提前结束。
+
+#### bandwidth.skip_expensive
+
+不在系统认为昂贵的网络（例如按流量计费或蜂窝网络）上进行探测。真实流量仍会被测量。
+
+#### bandwidth.pause_after
+
+连续多少次探测未通过后暂停探测，因为此时很可能是本地网络或 `url` 的问题。默认使用 `3`。
+
+已有结果继续生效。在 `pause_duration` 之后、真实流量达到目标速度时或网络变化时恢复探测。
+
+#### bandwidth.pause_duration
+
+首次暂停的时长。每次暂停时长翻倍，最长 `8h`，直到有出站通过。默认使用 `1h`。
 
 ### 固定
 
