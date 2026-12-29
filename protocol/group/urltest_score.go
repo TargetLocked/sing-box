@@ -19,14 +19,15 @@ const (
 
 // score returns the value in milliseconds by which available outbounds are compared, lower is better.
 func (g *URLTestGroup) score(tag string, history *adapter.URLTestHistory) float64 {
+	penalty := g.bandwidth.penalty(tag)
 	if g.jitterFactor == 0 {
-		return float64(history.Delay)
+		return float64(history.Delay) + penalty
 	}
 	since := time.Now().Add(-sampleExpireIntervals * g.interval)
 	if networkUpdated := g.networkUpdated.Load(); networkUpdated.After(since) {
 		since = networkUpdated
 	}
-	return jitterScore(history.Delay, g.history.LoadURLTestSamples(tag, since), g.jitterFactor)
+	return jitterScore(history.Delay, g.history.LoadURLTestSamples(tag, since), g.jitterFactor) + penalty
 }
 
 // jitterScore is the median delay plus the mean deviation from it, multiplied by factor.
@@ -65,7 +66,7 @@ func jitterScore(lastDelay uint16, samples []urltest.Sample, factor float64) flo
 }
 
 func (g *URLTestGroup) logScores() {
-	if g.jitterFactor == 0 {
+	if g.jitterFactor == 0 && g.bandwidth == nil {
 		return
 	}
 	for _, detour := range g.outbounds {

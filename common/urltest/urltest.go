@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -26,7 +27,8 @@ type HistoryStorage struct {
 	delayHistory map[string]*adapter.URLTestHistory
 	updateHooks  []*observable.Subscriber[struct{}]
 
-	samples map[string][]Sample
+	samples   map[string][]Sample
+	downloads map[string]*atomic.Int64
 }
 
 func NewHistoryStorage() *HistoryStorage {

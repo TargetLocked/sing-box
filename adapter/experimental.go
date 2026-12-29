@@ -8,6 +8,7 @@ import (
 	"time"
 
 	E "github.com/sagernet/sing/common/exceptions"
+	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/varbin"
 )
 
@@ -46,6 +47,8 @@ type CacheFile interface {
 	StoreGroupExpand(group string, expand bool) error
 	LoadRuleSet(tag string) *SavedBinary
 	SaveRuleSet(tag string, set *SavedBinary) error
+	LoadURLTestBandwidth(group string) []byte
+	StoreURLTestBandwidth(group string, records []byte) error
 }
 
 type SavedBinary struct {
@@ -165,4 +168,11 @@ type URLTestGroup interface {
 type URLTestDialObserver interface {
 	OnDialSuccess()
 	OnDialFailure(ctx context.Context)
+}
+
+// URLTestDownloadObserver is notified of data received by connections routed through the group.
+type URLTestDownloadObserver interface {
+	// DownloadCounter returns the function to call with the size of data received through outbound,
+	// or nil if it is not needed.
+	DownloadCounter(outbound Outbound) N.CountFunc
 }

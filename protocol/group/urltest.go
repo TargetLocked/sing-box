@@ -37,6 +37,7 @@ var (
 	_ adapter.InterfaceUpdateListener = (*URLTest)(nil)
 	_ adapter.Referrer                = (*URLTest)(nil)
 	_ adapter.URLTestDialObserver     = (*URLTest)(nil)
+	_ adapter.URLTestDownloadObserver = (*URLTest)(nil)
 )
 
 type URLTest struct {
@@ -55,6 +56,7 @@ type URLTest struct {
 
 	maxSuccessiveFailures uint16
 	jitterFactor          float64
+	bandwidth             *bandwidthMonitor
 }
 
 func NewURLTest(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.URLTestOutboundOptions) (adapter.Outbound, error) {
@@ -78,6 +80,11 @@ func NewURLTest(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if options.JitterFactor < 0 {
 		return nil, E.New("jitter_factor must not be negative")
 	}
+	bandwidth, err := newBandwidthMonitor(logger, options.Bandwidth)
+	if err != nil {
+		return nil, err
+	}
+	outbound.bandwidth = bandwidth
 	tagSet := make(map[string]struct{}, len(outbound.tags))
 	for _, tag := range outbound.tags {
 		_, loaded := tagSet[tag]
@@ -112,9 +119,14 @@ func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			s.interruptExternalConnections,
 			s.maxSuccessiveFailures,
 			s.jitterFactor,
+			s.bandwidth,
 		)
 		if err != nil {
 			return err
+		}
+		if group.bandwidth != nil {
+			group.bandwidth.groupTag = s.Tag()
+			group.bandwidth.start()
 		}
 		s.group = group
 		if s.Tag() != "" {
@@ -255,12 +267,17 @@ func (s *URLTest) OnDialFailure(ctx context.Context) {
 	s.group.onDialFailure(ctx)
 }
 
+func (s *URLTest) DownloadCounter(outbound adapter.Outbound) N.CountFunc {
+	return s.group.bandwidth.counter(outbound)
+}
+
 func (s *URLTest) InterfaceUpdated(ctx context.Context) {
 	group := s.group
 	if group == nil {
 		return
 	}
 	group.networkUpdated.Store(time.Now())
+	group.bandwidth.reset()
 	if group.pause.IsDevicePaused() || group.pause.IsNetworkPaused() {
 		return
 	}
@@ -294,7 +311,7 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 	conn, err := outbound.DialContext(ctx, network, destination)
 	if err == nil {
 		s.group.onDialSuccess()
-		return s.group.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
+		return s.group.interruptGroup.NewConn(s.group.countDownload(conn, outbound, network), interrupt.IsExternalConnectionFromContext(ctx)), nil
 	}
 	s.logger.ErrorContext(ctx, err)
 	if !E.IsClosedOrCanceled(err) {
@@ -358,6 +375,7 @@ type URLTestGroup struct {
 	maxSuccessiveFailures uint16
 	jitterFactor          float64
 	networkUpdated        common.TypedValue[time.Time]
+	bandwidth             *bandwidthMonitor
 }
 
 func NewURLTestGroup(
@@ -372,6 +390,7 @@ func NewURLTestGroup(
 	interruptExternalConnections bool,
 	maxSuccessiveFailures uint16,
 	jitterFactor float64,
+	bandwidth *bandwidthMonitor,
 ) (*URLTestGroup, error) {
 	if interval == 0 {
 		interval = C.DefaultURLTestInterval
@@ -389,7 +408,7 @@ func NewURLTestGroup(
 	if history == nil {
 		return nil, E.New("missing URL test history storage")
 	}
-	return &URLTestGroup{
+	group := &URLTestGroup{
 		ctx:                          ctx,
 		outbound:                     outboundManager,
 		logger:                       logger,
@@ -405,7 +424,12 @@ func NewURLTestGroup(
 		interruptExternalConnections: interruptExternalConnections,
 		maxSuccessiveFailures:        maxSuccessiveFailures,
 		jitterFactor:                 jitterFactor,
-	}, nil
+		bandwidth:                    bandwidth,
+	}
+	if bandwidth != nil {
+		bandwidth.group = group
+	}
+	return group, nil
 }
 
 func (g *URLTestGroup) PostStart() {
