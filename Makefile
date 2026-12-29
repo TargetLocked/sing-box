@@ -4,7 +4,8 @@ TAGS ?= $(shell cat release/DEFAULT_BUILD_TAGS_OTHERS)
 
 GOHOSTOS = $(shell go env GOHOSTOS)
 GOHOSTARCH = $(shell go env GOHOSTARCH)
-VERSION=$(shell cat ./docs/changelog.md | grep '\#\#\# ' | head -1 | awk '{print $$2}')-$(COMMIT)+dance-crate
+UPSTREAM_VERSION = $(or $(shell cat release/UPSTREAM_VERSION),$(error release/UPSTREAM_VERSION is missing))
+VERSION = $(UPSTREAM_VERSION)-$(COMMIT)+dance-crate
 
 LDFLAGS_SHARED = $(shell cat release/LDFLAGS)
 PARAMS = -v -trimpath -ldflags "-X 'github.com/sagernet/sing-box/constant.Version=$(VERSION)' $(LDFLAGS_SHARED) -s -w -buildid="
@@ -12,7 +13,7 @@ MAIN_PARAMS = $(PARAMS) -tags "$(TAGS)"
 MAIN = ./cmd/sing-box
 PREFIX ?= $(shell go env GOPATH)
 
-.PHONY: test release docs build schema internaltag diff upgrade sign push modver server
+.PHONY: test release docs build schema internaltag diff upgrade record_version check_version sign push modver server
 
 build:
 	export GOTOOLCHAIN=local && \
@@ -292,7 +293,21 @@ upgrade:
 	git fetch upstream
 	git update-ref refs/heads/stable upstream/stable
 	git rebase --fork-point upstream/stable dance-crate
+	$(MAKE) record_version
 	git submodule update --init
+
+# origin doesn't have upstream's tags, so keep the upstream version in the fork stack.
+# Only upstream's tags are reachable from stable; the fork's release tags are not.
+record_version:
+	version=$$(git describe --tags --abbrev=0 stable) && echo "$${version#v}" > release/UPSTREAM_VERSION
+	git diff --quiet -- release/UPSTREAM_VERSION || { \
+		git commit -m "fixup! chore: record upstream version" -- release/UPSTREAM_VERSION && \
+		git -c sequence.editor=: rebase -i --autosquash stable dance-crate; \
+	}
+
+check_version:
+	@[ "v$(UPSTREAM_VERSION)" = "$$(git describe --tags --abbrev=0 stable)" ] || \
+		{ echo "release/UPSTREAM_VERSION doesn't match stable, run make record_version"; exit 1; }
 
 # Commits are made unsigned. Sign the fork stack before pushing, but only if some of it
 # is unsigned, so that hashes don't change on every push.
@@ -301,7 +316,7 @@ sign:
 		git rebase --force-rebase --gpg-sign stable dance-crate; \
 	fi
 
-push: sign
+push: check_version sign
 	git push -f origin testing
 	git push -f origin stable
 	git push -f origin dance-crate
