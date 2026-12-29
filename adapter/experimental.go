@@ -8,6 +8,7 @@ import (
 	"time"
 
 	E "github.com/sagernet/sing/common/exceptions"
+	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/varbin"
 )
 
@@ -165,4 +166,11 @@ type URLTestGroup interface {
 type URLTestDialObserver interface {
 	OnDialSuccess()
 	OnDialFailure(ctx context.Context)
+}
+
+// URLTestDownloadObserver is notified of data received by connections routed through the group.
+type URLTestDownloadObserver interface {
+	// DownloadCounter returns the function to call with the size of data received through outbound,
+	// or nil if it is not needed.
+	DownloadCounter(outbound Outbound) N.CountFunc
 }
